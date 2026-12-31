@@ -1,0 +1,25 @@
+{
+  "name": "feuerwerk",
+  "author": "Bob",
+  "version": "1.0.0",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Feuerwerk",
+    "uuid": "5fa8b002-9ff3-44a5-af23-30442357c7c4",
+    "sdkVersion": "3",
+    "enableMultiJS": false,
+    "targetPlatforms": ["emery", "gabbro"],
+    "watchapp": { "watchface": true },
+    "messageKeys": [],
+    "resources": {
+      "media": [
+        { "type": "raw", "name": "NUMERALS", "file": "data/numerals.bin", "targetPlatforms": ["gabbro"] },
+        { "type": "raw", "name": "DIGITS_LARGE", "file": "data/digits_large.bin", "targetPlatforms": ["emery"] },
+        { "type": "raw", "name": "DIGITS_SMALL", "file": "data/digits_small.bin", "targetPlatforms": ["emery"] },
+        { "type": "raw", "name": "CAPS", "file": "data/caps.bin" }
+      ]
+    }
+  }
+}
