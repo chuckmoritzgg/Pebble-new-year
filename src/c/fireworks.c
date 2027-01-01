@@ -25,6 +25,8 @@ static int s_last_theme = -1;
 
 static const Rgb GOLD = { 255, 176, 64 };
 static const Rgb WHITE = { 255, 255, 255 };
+// Colours of the current show, adapted to the background.
+static Rgb s_gold, s_hot;
 
 // Three colours that look good together; one theme per show.
 static const Rgb s_themes[][3] = {
@@ -34,6 +36,20 @@ static const Rgb s_themes[][3] = {
   { { 40, 255, 100 }, { 255, 200, 60 }, { 70, 200, 255 } },   // emerald, gold, sky
   { { 255, 70, 130 }, { 80, 120, 255 }, { 255, 235, 200 } },  // rose, cobalt, pearl
 };
+
+// Pale sparks would vanish on a light background, so use deep versions there.
+static Rgb prv_adapt(Rgb c) {
+  if (!canvas_is_light()) return c;
+  int low = c.r < c.g ? c.r : c.g, high = c.r > c.g ? c.r : c.g;
+  if (c.b < low) low = c.b;
+  if (c.b > high) high = c.b;
+  if (high == low) return (Rgb) { 85, 85, 85 };
+  return (Rgb) {
+    (c.r - low) * 225 / (high - low),
+    (c.g - low) * 170 / (high - low),
+    (c.b - low) * 225 / (high - low),
+  };
+}
 
 static int prv_rand(int lo, int hi) {
   return lo + rand() % (hi - lo + 1);
@@ -95,6 +111,9 @@ void fireworks_start(GSize size) {
   } while (theme == s_last_theme);
   s_last_theme = theme;
 
+  s_gold = prv_adapt(GOLD);
+  s_hot = prv_adapt(WHITE);
+
   static const int16_t launch[SHELLS] = { 0, 620, 1150, 1900, 2350 };
   const int first_kind = rand() % KIND_COUNT;
   const int side = (rand() & 1) ? 1 : -1;
@@ -153,7 +172,7 @@ static void prv_draw_rise(const Shell *s, int ms) {
     const int climb = 256 - ((left * left) >> 8);  // decelerates to the apex
     const int x16 = s->from_x * 16 + (s->x - s->from_x) * climb / 16;
     const int y16 = s->from_y * 16 + (s->y - s->from_y) * climb / 16;
-    canvas_splat(x16, y16, k == 0 ? WHITE : GOLD, (k == 0 ? 420 : 300 - k * 30) * (left + 90) / 346);
+    canvas_splat(x16, y16, k == 0 ? s_hot : s_gold, (k == 0 ? 420 : 300 - k * 30) * (left + 90) / 346);
   }
 }
 
@@ -161,9 +180,10 @@ static void prv_draw_burst(const Shell *s, int index, int ms) {
   // Flash that lights the smoke around the burst.
   if (ms < 420) {
     const int f = 256 - ms * 256 / 420;
-    canvas_glow(s->x, s->y, s->radius * 3 / 4, prv_lerp(s->core, WHITE, f / 5), (f * f) >> 9);
+    canvas_glow(s->x, s->y, s->radius * 3 / 4, prv_lerp(prv_adapt(s->core), WHITE, f / 5), (f * f) >> 9);
   }
 
+  const Rgb core = prv_adapt(s->core), tip = prv_adapt(s->tip);
   const int u = ms * 1024 / s->life;
   for (int k = 0; k < s->trail; k++) {
     const int v = u - k * 20;
@@ -171,8 +191,8 @@ static void prv_draw_burst(const Shell *s, int index, int ms) {
     const int reach = prv_ease(v) * s->radius;                    // px * 1024
     const int drop16 = (((v * v) >> 10) * s->gravity) >> 6;       // px * 16
     // White-hot, then core, then tip.
-    const Rgb color = v < 160 ? prv_lerp(WHITE, s->core, v * 256 / 160)
-                              : prv_lerp(s->core, s->tip, (v - 160) * 256 / 864);
+    const Rgb color = v < 160 ? prv_lerp(s_hot, core, v * 256 / 160)
+                              : prv_lerp(core, tip, (v - 160) * 256 / 864);
     // Bright for the first half, then a smooth fade. The tail is dimmer.
     int level = u < 560 ? 700 : 700 * (1024 - u) / 464;
     level = level * (s->trail - k) / s->trail;

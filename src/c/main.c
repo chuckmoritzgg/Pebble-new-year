@@ -1,16 +1,19 @@
 #include "canvas.h"
+#include "complications.h"
 #include "face.h"
 #include "fireworks.h"
+#include "settings.h"
 
-#define SHOW_INTERVAL_S 20
 #define FRAME_MS 33
 #define MAX_STEP_MS 120
 #define LOW_BATTERY_PERCENT 10
+#define WEATHER_RETRY_S 600
 
 static Window *s_window;
 static Layer *s_layer;
 static AppTimer *s_timer;  // next frame during a show, next show otherwise
-static bool s_showing, s_light_on, s_light_allowed;
+static bool s_focused = true, s_showing, s_light_on, s_light_allowed;
+static time_t s_weather_asked;
 static int s_elapsed;      // ms into the current show
 static uint16_t s_last_ms;
 #ifdef LOG_LIGHT  // define at the top of this file to trace shows
@@ -79,7 +82,7 @@ static void prv_frame(void *context) {
 static void prv_start_show(void *context) {
   s_timer = NULL;
   const BatteryChargeState battery = battery_state_service_peek();
-  s_light_allowed = !quiet_time_is_active() &&
+  s_light_allowed = g_settings.backlight && !quiet_time_is_active() &&
                     (battery.is_plugged || battery.charge_percent > LOW_BATTERY_PERCENT);
   fireworks_start(layer_get_bounds(s_layer).size);
   s_elapsed = 0;
@@ -88,12 +91,15 @@ static void prv_start_show(void *context) {
   prv_frame(NULL);
 }
 
-// Shows start at :00, :20 and :40. One timer, so the watch sleeps in between.
+// Shows less than a minute apart start from this timer, at :00, :20 and :40.
+// Rarer ones start from the minute tick, which the watch wakes up for anyway.
 static void prv_schedule_show(void) {
+  const int interval = g_settings.interval_s;
+  if (interval == 0 || interval >= 60) return;
   time_t s;
   uint16_t ms;
   time_ms(&s, &ms);
-  const int wait = (SHOW_INTERVAL_S - s % SHOW_INTERVAL_S) * 1000 - ms;
+  const int wait = (interval - s % interval) * 1000 - ms;
   s_timer = app_timer_register(wait > 0 ? wait : 1, prv_start_show, NULL);
 }
 
@@ -104,6 +110,7 @@ static void prv_cancel_timer(void) {
 
 // Notifications and menus cover the face: stop the show and release the light.
 static void prv_focus(bool in_focus) {
+  s_focused = in_focus;
   prv_cancel_timer();
   prv_stop_show();
   if (in_focus) prv_schedule_show();
@@ -120,11 +127,57 @@ static void prv_draw(Layer *layer, GContext *ctx) {
     face_draw_glyphs(now, layer_get_unobstructed_bounds(layer));
     canvas_end(ctx);
   }
-  face_draw_hands(ctx, now, layer_get_bounds(layer));
+  face_draw_hands(ctx, now, layer_get_unobstructed_bounds(layer));
+}
+
+static void prv_refresh(void) {
+  complications_refresh();
+  layer_mark_dirty(s_layer);
+}
+
+// At most one request per WEATHER_RETRY_S, so a missing phone costs little.
+static void prv_ask_for_weather(void) {
+  const time_t now = time(NULL);
+  if (!complications_want_weather() || !connection_service_peek_pebble_app_connection()) return;
+  if (s_weather_asked && now >= s_weather_asked && now - s_weather_asked < WEATHER_RETRY_S) return;
+  DictionaryIterator *out;
+  if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
+  dict_write_uint8(out, MESSAGE_KEY_WeatherRequest, 1);
+  if (app_message_outbox_send() == APP_MSG_OK) s_weather_asked = now;
 }
 
 static void prv_tick(struct tm *now, TimeUnits changed) {
-  layer_mark_dirty(s_layer);
+  prv_refresh();
+  prv_ask_for_weather();
+  const int minutes = g_settings.interval_s / 60;
+  if (minutes && now->tm_min % minutes == 0 && s_focused && !s_showing) {
+    prv_cancel_timer();
+    prv_start_show(NULL);
+  }
+}
+
+static void prv_battery(BatteryChargeState state) {
+  prv_refresh();
+}
+
+static void prv_received(DictionaryIterator *message, void *context) {
+  if (settings_receive(message)) {
+    face_apply_settings();
+    window_set_background_color(s_window, face_background());
+    prv_cancel_timer();
+    prv_stop_show();
+    // Play one show right away as a preview of the new settings.
+    if (g_settings.interval_s && s_focused) prv_start_show(NULL);
+    s_weather_asked = 0;
+    prv_ask_for_weather();
+  }
+  complications_receive(message);
+  // The phone sends this key when its side has started and can take requests.
+  if (dict_find(message, MESSAGE_KEY_WeatherRequest)) {
+    s_weather_asked = 0;
+    prv_ask_for_weather();
+  }
+  prv_refresh();
 }
 
 static void prv_unobstructed_changed(void *context) {
@@ -137,6 +190,7 @@ static void prv_window_load(Window *window) {
   layer_set_update_proc(s_layer, prv_draw);
   layer_add_child(root, s_layer);
   face_load();
+  window_set_background_color(window, face_background());
 }
 
 static void prv_window_unload(Window *window) {
@@ -145,9 +199,11 @@ static void prv_window_unload(Window *window) {
 }
 
 static void prv_init(void) {
+  settings_load();
+  complications_init();
+  complications_refresh();
   fireworks_init();
   s_window = window_create();
-  window_set_background_color(s_window, GColorBlack);
   window_set_window_handlers(s_window, (WindowHandlers) {
     .load = prv_window_load,
     .unload = prv_window_unload,
@@ -155,10 +211,13 @@ static void prv_init(void) {
   window_stack_push(s_window, true);
 
   tick_timer_service_subscribe(MINUTE_UNIT, prv_tick);
+  battery_state_service_subscribe(prv_battery);
   app_focus_service_subscribe(prv_focus);
   unobstructed_area_service_subscribe((UnobstructedAreaHandlers) {
     .did_change = prv_unobstructed_changed,
   }, NULL);
+  app_message_register_inbox_received(prv_received);
+  app_message_open(512, 32);
   prv_schedule_show();
 }
 
@@ -167,6 +226,7 @@ static void prv_deinit(void) {
   prv_light_off();
   unobstructed_area_service_unsubscribe();
   app_focus_service_unsubscribe();
+  battery_state_service_unsubscribe();
   tick_timer_service_unsubscribe();
   window_destroy(s_window);
 }

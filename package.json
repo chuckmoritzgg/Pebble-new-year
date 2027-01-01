@@ -1,25 +1,87 @@
 {
   "name": "feuerwerk",
   "author": "Bob",
-  "version": "1.0.0",
-  "keywords": ["pebble-app"],
+  "version": "1.1.0",
+  "keywords": [
+    "pebble-app"
+  ],
   "private": true,
-  "dependencies": {},
+  "dependencies": {
+    "@rebble/clay": "^1.1.0"
+  },
   "pebble": {
     "displayName": "Feuerwerk",
     "uuid": "5fa8b002-9ff3-44a5-af23-30442357c7c4",
     "sdkVersion": "3",
-    "enableMultiJS": false,
-    "targetPlatforms": ["emery", "gabbro"],
-    "watchapp": { "watchface": true },
-    "messageKeys": [],
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "emery",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "messageKeys": [
+      "Dial",
+      "Theme",
+      "Interval",
+      "Backlight",
+      "Slot0",
+      "Slot1",
+      "Slot2",
+      "Slot3",
+      "Fahrenheit",
+      "WeatherRequest",
+      "WeatherTemp",
+      "WeatherIcon"
+    ],
     "resources": {
       "media": [
-        { "type": "raw", "name": "NUMERALS", "file": "data/numerals.bin", "targetPlatforms": ["gabbro"] },
-        { "type": "raw", "name": "DIGITS_LARGE", "file": "data/digits_large.bin", "targetPlatforms": ["emery"] },
-        { "type": "raw", "name": "DIGITS_SMALL", "file": "data/digits_small.bin", "targetPlatforms": ["emery"] },
-        { "type": "raw", "name": "CAPS", "file": "data/caps.bin" }
+        {
+          "type": "raw",
+          "name": "NUMERALS",
+          "file": "data/numerals_23.bin",
+          "targetPlatforms": [
+            "gabbro"
+          ]
+        },
+        {
+          "type": "raw",
+          "name": "NUMERALS",
+          "file": "data/numerals_18.bin",
+          "targetPlatforms": [
+            "emery"
+          ]
+        },
+        {
+          "type": "raw",
+          "name": "DIGITS_LARGE",
+          "file": "data/digits_large.bin"
+        },
+        {
+          "type": "raw",
+          "name": "DIGITS_SMALL",
+          "file": "data/digits_small.bin",
+          "targetPlatforms": [
+            "emery"
+          ]
+        },
+        {
+          "type": "raw",
+          "name": "CAPS",
+          "file": "data/caps.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ICONS",
+          "file": "data/icons.bin"
+        }
       ]
-    }
+    },
+    "capabilities": [
+      "configurable",
+      "location",
+      "health"
+    ]
   }
 }
