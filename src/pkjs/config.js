@@ -6,7 +6,12 @@ function complications(hasHeartRate) {
     { label: 'Battery', value: '2' },
     { label: 'Steps', value: '3' },
     { label: 'Weather', value: '5' },
-    { label: 'Week number', value: '6' }
+    { label: 'Week number', value: '6' },
+    { label: 'Pebble complication 1', value: '7' },
+    { label: 'Pebble complication 2', value: '8' },
+    { label: 'Pebble complication 3', value: '9' },
+    { label: 'Pebble complication 4', value: '10' },
+    { label: 'Pebble complication 5', value: '11' }
   ];
   if (hasHeartRate) options.splice(4, 0, { label: 'Heart rate', value: '4' });
   return options;
@@ -70,13 +75,11 @@ module.exports = function (platform) {
         }),
         [
           {
-            type: 'toggle', messageKey: 'Fahrenheit', label: 'Weather in Fahrenheit',
-            defaultValue: false
-          },
-          {
             type: 'text',
-            defaultValue: 'Weather comes from Open-Meteo.com once an hour. Your approximate ' +
-              'location is sent there, and only while weather is shown.'
+            defaultValue: 'Pebble complications 1 to 5 are the readings you pick in the Pebble ' +
+              'app under Settings, Plugins, Complications: your next event, the phone battery ' +
+              'or anything a plugin offers. Weather also comes from the Pebble app, for your ' +
+              'first weather location and in your units.'
           }
         ]
       )

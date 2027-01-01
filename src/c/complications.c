@@ -1,16 +1,22 @@
 #include "complications.h"
 
-#define PERSIST_KEY_WEATHER 2
-#define WEATHER_REFRESH_S (55 * 60)
-#define WEATHER_EXPIRY_S (3 * 60 * 60)
+#define PERSIST_KEY_OLD_WEATHER 2
+#define PERSIST_KEY_READINGS 3
+#define REFRESH_S (55 * 60)
+#define EXPIRY_S (3 * 60 * 60)
 
 typedef struct {
-  int32_t time;
-  int16_t tenths;  // of a degree Celsius
+  int32_t received;  // 0 = never
+  int32_t moment;    // shown as a time of day instead of the text if not 0
   int8_t icon;
-} Weather;
+  char text[23];     // UTF-8
+} Reading;
 
-static Weather s_weather;
+// Persisted as one value, which may take up 256 bytes.
+_Static_assert(sizeof(Reading) * READING_COUNT <= PERSIST_DATA_MAX_LENGTH, "readings too large");
+
+static Reading s_readings[READING_COUNT];
+static bool s_connected;
 static Complication s_slots[SLOT_COUNT];
 
 static const char *const s_days[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
@@ -18,10 +24,15 @@ static const char *const s_months[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN"
                                         "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
 
 void complications_init(void) {
-  s_weather = (Weather) { .icon = ICON_CLOUD };
-  if (persist_get_size(PERSIST_KEY_WEATHER) == (int)sizeof(s_weather)) {
-    persist_read_data(PERSIST_KEY_WEATHER, &s_weather, sizeof(s_weather));
+  s_connected = connection_service_peek_pebble_app_connection();
+  persist_delete(PERSIST_KEY_OLD_WEATHER);
+  if (persist_get_size(PERSIST_KEY_READINGS) == (int)sizeof(s_readings)) {
+    persist_read_data(PERSIST_KEY_READINGS, s_readings, sizeof(s_readings));
   }
+}
+
+void complications_set_connected(bool connected) {
+  s_connected = connected;
 }
 
 static bool prv_leap(int year) {
@@ -43,22 +54,27 @@ static int prv_iso_week(const struct tm *t) {
   return thursday / 7 + 1;
 }
 
-static int prv_age(void) {
-  return s_weather.time ? (int)(time(NULL) - s_weather.time) : WEATHER_EXPIRY_S;
+static bool prv_older_than(const Reading *r, int seconds) {
+  const int age = (int)(time(NULL) - r->received);
+  return !r->received || age < -60 || age >= seconds;
 }
 
-static void prv_fill_weather(Complication *c) {
-  const int age = prv_age();
-  c->icon = s_weather.icon;
-  if (age < -60 || age >= WEATHER_EXPIRY_S) {
+static void prv_fill_reading(Complication *c, int id) {
+  const Reading *r = &s_readings[id];
+  c->icon = r->received ? r->icon : id == 0 ? ICON_CLOUD : ICON_STAR;
+  // The weather stays useful for a while without the phone, the rest may not.
+  const bool reachable = id == 0 || s_connected;
+  if (prv_older_than(r, EXPIRY_S) || !reachable) {
     strcpy(c->value, "--");
-    c->icon = ICON_CLOUD;
-    return;
+  } else if (r->moment) {
+    const time_t moment = r->moment;
+    strftime(c->value, sizeof(c->value), clock_is_24h_style() ? "%H:%M" : "%I:%M",
+             localtime(&moment));
+  } else if (r->text[0]) {
+    strncpy(c->value, r->text, sizeof(c->value) - 1);
+  } else {
+    c->visible = false;  // the user picked fewer complications than this
   }
-  int tenths = s_weather.tenths;
-  if (g_settings.fahrenheit) tenths = tenths * 9 / 5 + 320;
-  const int degrees = (tenths + (tenths < 0 ? -5 : 5)) / 10;
-  snprintf(c->value, sizeof(c->value), "%d\xb0", degrees);
 }
 
 static void prv_fill_steps(Complication *c) {
@@ -83,7 +99,8 @@ static void prv_fill_heart_rate(Complication *c) {
 
 void complications_refresh(void) {
   const time_t t = time(NULL);
-  const struct tm *now = localtime(&t);
+  const struct tm today = *localtime(&t);  // a copy: localtime() reuses its result
+  const struct tm *now = &today;
   for (int i = 0; i < SLOT_COUNT; i++) {
     Complication *c = &s_slots[i];
     *c = (Complication) { .visible = true, .icon = ICON_NONE };
@@ -105,11 +122,14 @@ void complications_refresh(void) {
         prv_fill_heart_rate(c);
         break;
       case COMP_WEATHER:
-        prv_fill_weather(c);
+        prv_fill_reading(c, 0);
         break;
       case COMP_WEEK:
         strcpy(c->label, "WK");
         snprintf(c->value, sizeof(c->value), "%d", prv_iso_week(now));
+        break;
+      case COMP_PICK_1 ... COMP_PICK_5:
+        prv_fill_reading(c, g_settings.slots[i] - COMP_PICK_1 + 1);
         break;
       default:
         c->visible = false;
@@ -123,20 +143,38 @@ const Complication *complication_in_slot(int slot) {
 }
 
 bool complications_receive(DictionaryIterator *message) {
-  const Tuple *temp = dict_find(message, MESSAGE_KEY_WeatherTemp);
-  const Tuple *icon = dict_find(message, MESSAGE_KEY_WeatherIcon);
-  if (!temp || !icon) return false;
-  const int id = (int)icon->value->int32;
-  s_weather = (Weather) {
-    .time = (int32_t)time(NULL),
-    .tenths = (int16_t)temp->value->int32,
-    .icon = id >= ICON_SUN && id < ICON_COUNT ? id : ICON_CLOUD,
+  const Tuple *id = dict_find(message, MESSAGE_KEY_ReadingId);
+  const Tuple *icon = dict_find(message, MESSAGE_KEY_ReadingIcon);
+  const Tuple *text = dict_find(message, MESSAGE_KEY_ReadingText);
+  const Tuple *moment = dict_find(message, MESSAGE_KEY_ReadingTime);
+  if (!id || !icon || !text || text->type != TUPLE_CSTRING || !moment) return false;
+  const int index = (int)id->value->int32, icon_id = (int)icon->value->int32;
+  if (index < 0 || index >= READING_COUNT) return false;
+  Reading *r = &s_readings[index];
+  *r = (Reading) {
+    .received = (int32_t)time(NULL),
+    .moment = moment->value->int32,
+    .icon = icon_id >= 0 && icon_id < ICON_COUNT ? icon_id : ICON_STAR,
   };
-  persist_write_data(PERSIST_KEY_WEATHER, &s_weather, sizeof(s_weather));
+  strncpy(r->text, text->value->cstring, sizeof(r->text) - 1);
+  persist_write_data(PERSIST_KEY_READINGS, s_readings, sizeof(s_readings));
   return true;
 }
 
-bool complications_want_weather(void) {
-  const int age = prv_age();
-  return settings_uses(COMP_WEATHER) && (age < -60 || age >= WEATHER_REFRESH_S);
+int complications_wanted_readings(void) {
+  int mask = 0;
+  for (int i = 0; i < SLOT_COUNT; i++) {
+    const int type = g_settings.slots[i];
+    if (type == COMP_WEATHER) mask |= 1;
+    if (type >= COMP_PICK_1 && type <= COMP_PICK_5) mask |= 1 << (type - COMP_PICK_1 + 1);
+  }
+  return mask;
+}
+
+bool complications_want_update(void) {
+  const int mask = complications_wanted_readings();
+  for (int i = 0; i < READING_COUNT; i++) {
+    if ((mask & (1 << i)) && prv_older_than(&s_readings[i], REFRESH_S)) return true;
+  }
+  return false;
 }

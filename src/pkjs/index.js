@@ -1,17 +1,15 @@
 var Clay = require('@rebble/clay');
 var buildConfig = require('./config');
-var weather = require('./weather');
+var sources = require('./sources');
 
-var watch = Pebble.getActiveWatchInfo && Pebble.getActiveWatchInfo();
-var clay = new Clay(buildConfig(watch ? watch.platform : 'emery'));
+var info = Pebble.getActiveWatchInfo && Pebble.getActiveWatchInfo();
+var clay = new Clay(buildConfig(info ? info.platform : 'emery'));
 
 Pebble.addEventListener('ready', function () {
-  // Tells the watch that requests can be answered now.
-  Pebble.sendAppMessage({ WeatherRequest: 1 });
+  // Asks the watch which readings it shows. It answers with the same key.
+  Pebble.sendAppMessage({ Readings: 0 });
 });
 
 Pebble.addEventListener('appmessage', function (e) {
-  if (e.payload.WeatherRequest) {
-    weather.update(function (report) { Pebble.sendAppMessage(report); });
-  }
+  if (typeof e.payload.Readings === 'number') sources.watch(e.payload.Readings);
 });

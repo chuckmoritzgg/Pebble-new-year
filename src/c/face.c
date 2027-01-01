@@ -80,31 +80,62 @@ GColor face_background(void) {
 
 #define TRACKING 1
 #define SPACE 6
+#define STACK_WIDTH 62
 
-static int prv_caps_index(char c) {
+// Decodes the next character of a UTF-8 text and moves past it.
+static int prv_next_char(const char **text) {
+  const uint8_t *p = (const uint8_t *)*text;
+  int c = *p++;
+  int more = c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
+  if (more) c &= more == 2 ? 0x0f : 0x1f;
+  while (more-- && (*p & 0xc0) == 0x80) c = (c << 6) | (*p++ & 0x3f);
+  *text = (const char *)p;
+  return c;
+}
+
+// Position in resources/data/caps.bin, -1 for a space or an unknown character.
+static int prv_caps_index(int c) {
+  static const uint16_t symbols[] = { '%', '.', 0xb0, '-', ':', '/', ',', '+', '$', 0x20ac,
+                                      0xa3, '&', '\'', '(', ')' };
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
-  switch (c) {
-    case '%': return 36;
-    case '.': return 37;
-    case '\xb0': return 38;
-    case '-': return 39;
-    default: return -1;
+  for (unsigned i = 0; i < ARRAY_LENGTH(symbols); i++) {
+    if (symbols[i] == c) return 36 + i;
   }
+  return -1;
+}
+
+static int prv_caps_advance(int index) {
+  return (index < 0 ? SPACE - 2 : glyph_advance(&s_caps, index)) + TRACKING;
 }
 
 static int prv_caps_width(const char *text) {
   int width = -TRACKING;
-  for (; *text; text++) width += glyph_advance(&s_caps, prv_caps_index(*text)) + TRACKING;
+  while (*text) width += prv_caps_advance(prv_caps_index(prv_next_char(&text)));
   return width > 0 ? width : 0;
 }
 
 static void prv_draw_caps(const char *text, int x, int y, Rgb color) {
-  for (; *text; text++) {
-    const int i = prv_caps_index(*text);
+  while (*text) {
+    const int i = prv_caps_index(prv_next_char(&text));
     glyph_draw(&s_caps, i, x, y, color);
-    x += glyph_advance(&s_caps, i) + TRACKING;
+    x += prv_caps_advance(i);
   }
+}
+
+// Copies a text, shortened to end in a full stop if it is wider than max.
+static void prv_fit(const char *text, int max, char *out, size_t size) {
+  strncpy(out, text, size - 2);
+  out[size - 2] = '\0';
+  if (prv_caps_width(out) <= max) return;
+  size_t length = strlen(out);
+  do {
+    do {
+      length--;
+    } while (length > 1 && ((uint8_t)out[length] & 0xc0) == 0x80);  // whole characters only
+    out[length] = '.';
+    out[length + 1] = '\0';
+  } while (length > 1 && prv_caps_width(out) > max);
 }
 
 static int prv_head_width(const Complication *c) {
@@ -127,15 +158,18 @@ static int prv_left(int x, int width, int align) {
   return align < 0 ? x : align > 0 ? x - width : x - width / 2;
 }
 
-// Icon or label beside the value.
-static void prv_draw_inline(const Complication *c, int x, int y, int align, bool roomy) {
+// Icon or label beside the value, in at most max pixels.
+static void prv_draw_inline(const Complication *c, int x, int y, int align, bool roomy, int max) {
   if (!c->visible) return;
   const bool suffix = roomy && c->suffix[0];
-  const int head = prv_head_width(c), value = prv_caps_width(c->value);
+  char text[sizeof(c->value) + 2];
+  const int head = prv_head_width(c);
+  prv_fit(c->value, max - head - SPACE, text, sizeof(text));
+  const int value = prv_caps_width(text);
   const int width = head + SPACE + value + (suffix ? SPACE + prv_caps_width(c->suffix) : 0);
   x = prv_left(x, width, align);
   prv_draw_head(c, x, y);
-  prv_draw_caps(c->value, x + head + SPACE, y, s_palette.value);
+  prv_draw_caps(text, x + head + SPACE, y, s_palette.value);
   if (suffix) prv_draw_caps(c->suffix, x + head + SPACE + value + SPACE, y, s_palette.label);
 }
 
@@ -143,8 +177,9 @@ static void prv_draw_inline(const Complication *c, int x, int y, int align, bool
 static void prv_draw_stacked(const Complication *c, int x, int y, int align) {
   if (!c->visible) return;
   prv_draw_head(c, prv_left(x, prv_head_width(c), align), y);
-  prv_draw_caps(c->value, prv_left(x, prv_caps_width(c->value), align), y + CAP + 4,
-                s_palette.value);
+  char text[sizeof(c->value) + 2];
+  prv_fit(c->value, STACK_WIDTH, text, sizeof(text));
+  prv_draw_caps(text, prv_left(x, prv_caps_width(text), align), y + CAP + 4, s_palette.value);
 }
 
 #define STACK_HEIGHT (2 * CAP + 4)
@@ -196,8 +231,8 @@ static void prv_draw_analog_complications(const struct tm *now, GRect visible) {
       bottom = swap;
     }
   }
-  prv_draw_inline(top, c.x, c.y - 42 - CAP, 0, false);
-  prv_draw_inline(bottom, c.x, c.y + 42, 0, false);
+  prv_draw_inline(top, c.x, c.y - 42 - CAP, 0, false, 100);
+  prv_draw_inline(bottom, c.x, c.y + 42, 0, false, 100);
   prv_draw_stacked(complication_in_slot(1), c.x + 51, c.y - STACK_HEIGHT / 2, 0);
   prv_draw_stacked(complication_in_slot(3), c.x - 51, c.y - STACK_HEIGHT / 2, 0);
 #else
@@ -315,10 +350,10 @@ static void prv_draw_stacked_time(int hour, bool pad, int minute, int cx, int y)
 // Two complications at the edges, or a single one in the centre.
 static void prv_draw_row(const Complication *l, const Complication *r, int width, int y) {
   if (l->visible && r->visible) {
-    prv_draw_inline(l, 12, y, -1, false);
-    prv_draw_inline(r, width - 12, y, 1, false);
+    prv_draw_inline(l, 12, y, -1, false, width / 2 - 16);
+    prv_draw_inline(r, width - 12, y, 1, false, width / 2 - 16);
   } else {
-    prv_draw_inline(l->visible ? l : r, width / 2, y, 0, true);
+    prv_draw_inline(l->visible ? l : r, width / 2, y, 0, true, width - 24);
   }
 }
 #endif
@@ -330,8 +365,8 @@ static void prv_draw_digital(const struct tm *now, GRect visible) {
 #if defined(PBL_ROUND)
   const int cy = visible.size.h / 2;
   prv_draw_stacked_time(hour, h24, now->tm_min, cx, cy - LARGE - LINE_GAP / 2);
-  prv_draw_inline(complication_in_slot(0), cx, cy - 110, 0, true);
-  prv_draw_inline(complication_in_slot(2), cx, cy + 110 - CAP, 0, true);
+  prv_draw_inline(complication_in_slot(0), cx, cy - 110, 0, true, 120);
+  prv_draw_inline(complication_in_slot(2), cx, cy + 110 - CAP, 0, true, 120);
   prv_draw_stacked(complication_in_slot(1), visible.size.w - 33, cy - STACK_HEIGHT / 2, 0);
   prv_draw_stacked(complication_in_slot(3), 33, cy - STACK_HEIGHT / 2, 0);
 #else

@@ -39,7 +39,6 @@ bool settings_receive(DictionaryIterator *message) {
   if (prv_read(message, MESSAGE_KEY_Theme, THEME_LIGHT, &v)) { s.theme = v; any = true; }
   if (prv_read(message, MESSAGE_KEY_Interval, 3600, &v)) { s.interval_s = v; any = true; }
   if (prv_read(message, MESSAGE_KEY_Backlight, 1, &v)) { s.backlight = v; any = true; }
-  if (prv_read(message, MESSAGE_KEY_Fahrenheit, 1, &v)) { s.fahrenheit = v; any = true; }
   const uint32_t slot_keys[SLOT_COUNT] = { MESSAGE_KEY_Slot0, MESSAGE_KEY_Slot1,
                                            MESSAGE_KEY_Slot2, MESSAGE_KEY_Slot3 };
   for (int i = 0; i < SLOT_COUNT; i++) {
@@ -50,11 +49,4 @@ bool settings_receive(DictionaryIterator *message) {
     persist_write_data(PERSIST_KEY_SETTINGS, &g_settings, sizeof(g_settings));
   }
   return any;
-}
-
-bool settings_uses(CompType type) {
-  for (int i = 0; i < SLOT_COUNT; i++) {
-    if (g_settings.slots[i] == type) return true;
-  }
-  return false;
 }

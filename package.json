@@ -1,7 +1,7 @@
 {
   "name": "feuerwerk",
   "author": "Bob",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "keywords": [
     "pebble-app"
   ],
@@ -30,10 +30,11 @@
       "Slot1",
       "Slot2",
       "Slot3",
-      "Fahrenheit",
-      "WeatherRequest",
-      "WeatherTemp",
-      "WeatherIcon"
+      "Readings",
+      "ReadingId",
+      "ReadingIcon",
+      "ReadingText",
+      "ReadingTime"
     ],
     "resources": {
       "media": [
@@ -80,8 +81,24 @@
     },
     "capabilities": [
       "configurable",
-      "location",
       "health"
+    ],
+    "usesPermissions": [
+      {
+        "name": "Location",
+        "reason": "To show the weather where you are",
+        "required": false
+      },
+      {
+        "name": "Health",
+        "reason": "To show your steps and heart rate",
+        "required": false
+      },
+      {
+        "name": "Calendar",
+        "reason": "To show your next event, if you pick it as a complication",
+        "required": false
+      }
     ]
   }
 }
