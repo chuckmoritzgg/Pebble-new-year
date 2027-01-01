@@ -325,14 +325,10 @@ void face_draw_hands(GContext *ctx, const struct tm *now, GRect visible) {
 
 // ---- Digital -------------------------------------------------------------
 
-// Two digits, centred on cx by their ink.
-static void prv_draw_pair(const GlyphSheet *sheet, int value, bool pad, int cx, int y, Rgb color) {
+// Two digits with a leading zero, centred on cx by their ink.
+static void prv_draw_pair(const GlyphSheet *sheet, int value, int cx, int y, Rgb color) {
   const int tens = value / 10, ones = value % 10;
   const GRect last = glyph_box(sheet, ones);
-  if (!tens && !pad) {
-    glyph_draw(sheet, ones, cx - last.origin.x - last.size.w / 2, y, color);
-    return;
-  }
   const GRect first = glyph_box(sheet, tens);
   const int step = glyph_advance(sheet, tens);
   const int width = step + last.origin.x + last.size.w - first.origin.x;
@@ -341,9 +337,9 @@ static void prv_draw_pair(const GlyphSheet *sheet, int value, bool pad, int cx, 
   glyph_draw(sheet, ones, x + step, y, color);
 }
 
-static void prv_draw_stacked_time(int hour, bool pad, int minute, int cx, int y) {
-  prv_draw_pair(&s_large, hour, pad, cx, y, s_palette.hours);
-  prv_draw_pair(&s_large, minute, true, cx, y + LARGE + LINE_GAP, s_palette.minutes);
+static void prv_draw_stacked_time(int hour, int minute, int cx, int y) {
+  prv_draw_pair(&s_large, hour, cx, y, s_palette.hours);
+  prv_draw_pair(&s_large, minute, cx, y + LARGE + LINE_GAP, s_palette.minutes);
 }
 
 #if defined(PBL_RECT)
@@ -359,12 +355,11 @@ static void prv_draw_row(const Complication *l, const Complication *r, int width
 #endif
 
 static void prv_draw_digital(const struct tm *now, GRect visible) {
-  const bool h24 = clock_is_24h_style();
-  const int hour = h24 ? now->tm_hour : (now->tm_hour + 11) % 12 + 1;
+  const int hour = clock_is_24h_style() ? now->tm_hour : (now->tm_hour + 11) % 12 + 1;
   const int cx = visible.size.w / 2;
 #if defined(PBL_ROUND)
   const int cy = visible.size.h / 2;
-  prv_draw_stacked_time(hour, h24, now->tm_min, cx, cy - LARGE - LINE_GAP / 2);
+  prv_draw_stacked_time(hour, now->tm_min, cx, cy - LARGE - LINE_GAP / 2);
   prv_draw_inline(complication_in_slot(0), cx, cy - 110, 0, true, 120);
   prv_draw_inline(complication_in_slot(2), cx, cy + 110 - CAP, 0, true, 120);
   prv_draw_stacked(complication_in_slot(1), visible.size.w - 33, cy - STACK_HEIGHT / 2, 0);
@@ -384,10 +379,10 @@ static void prv_draw_digital(const struct tm *now, GRect visible) {
     y += CAP + gap;
   }
   if (full) {
-    prv_draw_stacked_time(hour, h24, now->tm_min, cx, y);
+    prv_draw_stacked_time(hour, now->tm_min, cx, y);
   } else {
-    prv_draw_pair(&s_small, hour, h24, cx - 49, y, s_palette.hours);
-    prv_draw_pair(&s_small, now->tm_min, true, cx + 49, y, s_palette.minutes);
+    prv_draw_pair(&s_small, hour, cx - 49, y, s_palette.hours);
+    prv_draw_pair(&s_small, now->tm_min, cx + 49, y, s_palette.minutes);
   }
   y += time_height + gap;
   if (below) prv_draw_row(c[2], c[3], visible.size.w, y);
